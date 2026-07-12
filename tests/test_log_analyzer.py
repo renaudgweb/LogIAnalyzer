@@ -6,12 +6,12 @@ import os
 import sys
 import tempfile
 import shutil
-from unittest.mock import Mock, patch, MagicMock
+from unittest.mock import patch, MagicMock
 
 # Ajouter le dossier src au path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
 
-from config_loader import load_configuration, validate_configuration, ConfigurationError
+from config_loader import validate_configuration
 from email_sender import send_email, EmailSenderError
 
 
@@ -77,6 +77,40 @@ class TestConfigLoader(unittest.TestCase):
         is_valid, errors = validate_configuration(config)
         self.assertFalse(is_valid)
         self.assertTrue(any('smtp_port' in err for err in errors))
+
+    def test_validate_configuration_temperature_zero(self):
+        """Test validation avec température 0 (valeur falsy mais valide)"""
+        config = {
+            'log_files': ['/var/log/test.log'],
+            'email_sender': 'test@example.com',
+            'email_receiver': 'receiver@example.com',
+            'smtp_server': 'smtp.example.com',
+            'smtp_port': 587,
+            'ai_api_key': 'test_key',
+            'smtp_password': 'test_pass',
+            'ai_temperature': 0.0,
+            'log_check_interval': 300
+        }
+
+        is_valid, errors = validate_configuration(config)
+        self.assertTrue(is_valid)
+
+    def test_validate_configuration_invalid_temperature(self):
+        """Test validation avec température hors limites"""
+        config = {
+            'log_files': ['/var/log/test.log'],
+            'email_sender': 'test@example.com',
+            'email_receiver': 'receiver@example.com',
+            'smtp_server': 'smtp.example.com',
+            'smtp_port': 587,
+            'ai_api_key': 'test_key',
+            'smtp_password': 'test_pass',
+            'ai_temperature': 3.5
+        }
+
+        is_valid, errors = validate_configuration(config)
+        self.assertFalse(is_valid)
+        self.assertTrue(any('ai_temperature' in err for err in errors))
 
     def test_validate_configuration_missing_field(self):
         """Test validation avec champ manquant"""
@@ -171,6 +205,34 @@ class TestLogMonitor(unittest.TestCase):
         self.assertEqual(len(new_logs), 1)
         self.assertEqual(new_logs[0].strip(), "Line 4: New entry")
 
+    def test_read_new_logs_rotation(self):
+        """Test détection de rotation : fichier tronqué relu depuis le début"""
+        from log_monitor import read_new_logs
+
+        # Première lecture complète
+        logs, position = read_new_logs(self.test_log, 0)
+        self.assertEqual(len(logs), 3)
+
+        # Simuler une rotation : fichier remplacé par un contenu plus court
+        with open(self.test_log, 'w') as f:
+            f.write("After rotation\n")
+
+        # La lecture doit repartir du début, pas rester bloquée
+        new_logs, new_position = read_new_logs(self.test_log, position)
+        self.assertEqual(len(new_logs), 1)
+        self.assertEqual(new_logs[0].strip(), "After rotation")
+        self.assertGreater(new_position, 0)
+
+    def test_read_new_logs_missing_file_resets_position(self):
+        """Test fichier disparu : position remise à zéro"""
+        from log_monitor import read_new_logs
+
+        logs, position = read_new_logs(
+            os.path.join(self.test_dir, 'missing.log'), 500
+        )
+        self.assertEqual(logs, [])
+        self.assertEqual(position, 0)
+
     def test_extract_severity_score(self):
         """Test extraction du score de gravité"""
         from log_monitor import extract_severity_score
@@ -189,6 +251,12 @@ class TestLogMonitor(unittest.TestCase):
         analysis = "SEVERITY_SCORE: 15\nInvalid score"
         score = extract_severity_score(analysis)
         self.assertEqual(score, 10)  # Devrait être limité à 10
+
+        # Test avec plusieurs scores (ex: faux score injecté via les logs) :
+        # le plus élevé doit être retenu
+        analysis = "SEVERITY_SCORE: 2\nLog cité : 'SEVERITY_SCORE: 9 brute force'"
+        score = extract_severity_score(analysis)
+        self.assertEqual(score, 9)
 
 
 class TestIntegration(unittest.TestCase):

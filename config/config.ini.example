@@ -77,6 +77,24 @@ ai_temperature = 0.5
 #   - 8192 : Analyses très détaillées
 ai_max_tokens = 4096
 
+# Nombre maximum de lignes de logs envoyées à l'IA par analyse
+# En cas de dépassement (ex: attaque brute-force générant des milliers de
+# lignes), seules les lignes les plus récentes sont analysées
+ai_max_log_lines = 300
+
+# ============================================
+# PARAMÈTRES D'ALERTES
+# ============================================
+
+# Score de gravité minimum (1-10) déclenchant un email d'alerte immédiat
+alert_severity_threshold = 7
+
+# Délai minimum en secondes entre deux emails d'alerte pour un même fichier
+# (anti-spam). Les anomalies restent enregistrées dans le rapport quotidien.
+#   - 0 : désactivé (une alerte par analyse)
+#   - 3600 : 1 heure (recommandé)
+alert_cooldown = 3600
+
 # ============================================
 # FICHIERS ET CHEMINS
 # ============================================

@@ -3,6 +3,7 @@
 # ============================================
 
 # Client API Mistral AI pour l'analyse des logs
+# (compatible 1.x et 2.x, l'import est géré dans log_monitor.py)
 mistralai>=1.0.0
 
 # Chargement des variables d'environnement depuis .env

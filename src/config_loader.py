@@ -1,10 +1,13 @@
 """
 Module de chargement de la configuration
 """
+import logging
 import os
 import sys
 from configparser import ConfigParser
 from dotenv import load_dotenv
+
+logger = logging.getLogger("log_analyzer")
 
 
 class ConfigurationError(Exception):
@@ -34,11 +37,11 @@ def load_configuration():
         if os.path.exists(env_path):
             load_dotenv(env_path)
             env_loaded = True
-            print(f"🔑 Variables d'environnement chargées depuis : {env_path}")
+            logger.info(f"🔑 Variables d'environnement chargées depuis : {env_path}")
             break
 
     if not env_loaded:
-        print("⚠️  Aucun fichier .env trouvé, utilisation des variables système")
+        logger.warning("⚠️  Aucun fichier .env trouvé, utilisation des variables système")
 
     # Charger config.ini
     config = ConfigParser()
@@ -55,7 +58,7 @@ def load_configuration():
             config.read(config_path)
             config_loaded = True
             loaded_path = config_path
-            print(f"📄 Configuration chargée depuis : {config_path}")
+            logger.info(f"📄 Configuration chargée depuis : {config_path}")
             break
 
     if not config_loaded:
@@ -75,6 +78,9 @@ def load_configuration():
             'ai_model': config.get('Settings', 'ai_model', fallback='mistral-medium-latest'),
             'ai_temperature': config.getfloat('Settings', 'ai_temperature'),
             'ai_max_tokens': config.getint('Settings', 'ai_max_tokens'),
+            'ai_max_log_lines': config.getint('Settings', 'ai_max_log_lines', fallback=300),
+            'alert_severity_threshold': config.getint('Settings', 'alert_severity_threshold', fallback=7),
+            'alert_cooldown': config.getint('Settings', 'alert_cooldown', fallback=3600),
             'daily_report_file': config.get('Settings', 'daily_report_file'),
             'ai_api_key': os.getenv('AI_API_KEY'),
             'smtp_password': os.getenv('SMTP_PASSWORD'),
@@ -93,7 +99,7 @@ def load_configuration():
     # Valider les fichiers de logs
     for log_file in configuration['log_files']:
         if not os.path.exists(log_file):
-            print(f"⚠️  Attention : Le fichier {log_file} n'existe pas")
+            logger.warning(f"⚠️  Attention : Le fichier {log_file} n'existe pas")
 
     return configuration
 
@@ -128,23 +134,34 @@ def validate_configuration(config):
         errors.append("Format email_receiver invalide")
 
     # Vérifier les valeurs numériques
-    if config.get('smtp_port') and not (1 <= config['smtp_port'] <= 65535):
+    # Note : tests explicites avec "is not None" car 0 est une valeur falsy
+    # qui court-circuiterait la validation
+    if config.get('smtp_port') is not None and not (1 <= config['smtp_port'] <= 65535):
         errors.append("smtp_port doit être entre 1 et 65535")
 
-    if config.get('ai_temperature') and not (0 <= config['ai_temperature'] <= 2):
+    if config.get('ai_temperature') is not None and not (0 <= config['ai_temperature'] <= 2):
         errors.append("ai_temperature doit être entre 0 et 2")
 
-    if config.get('log_check_interval') and config['log_check_interval'] < 1:
+    if config.get('log_check_interval') is not None and config['log_check_interval'] < 1:
         errors.append("log_check_interval doit être >= 1")
+
+    if config.get('ai_max_log_lines') is not None and config['ai_max_log_lines'] < 1:
+        errors.append("ai_max_log_lines doit être >= 1")
+
+    if config.get('alert_severity_threshold') is not None and not (1 <= config['alert_severity_threshold'] <= 10):
+        errors.append("alert_severity_threshold doit être entre 1 et 10")
+
+    if config.get('alert_cooldown') is not None and config['alert_cooldown'] < 0:
+        errors.append("alert_cooldown doit être >= 0")
 
     return len(errors) == 0, errors
 
 
 def print_configuration_summary(config):
     """Affiche un résumé de la configuration chargée"""
-    print("\n" + "="*50)
+    print("\n" + "=" * 50)
     print("📊 RÉSUMÉ DE LA CONFIGURATION")
-    print("="*50)
+    print("=" * 50)
     print(f"📁 Fichiers surveillés : {len(config['log_files'])}")
     for log_file in config['log_files']:
         status = "✓" if os.path.exists(log_file) else "✗"
@@ -153,16 +170,22 @@ def print_configuration_summary(config):
     print(f"📧 Email destinataire : {config['email_receiver']}")
     print(f"🔧 Serveur SMTP : {config['smtp_server']}:{config['smtp_port']}")
     print(f"⏱️  Intervalle de vérification : {config['log_check_interval']}s")
+    print(f"🤖 Modèle IA : {config.get('ai_model', 'mistral-medium-latest')}")
     print(f"🤖 Température IA : {config['ai_temperature']}")
     print(f"🤖 Tokens max : {config['ai_max_tokens']}")
+    print(f"🤖 Lignes max par analyse : {config.get('ai_max_log_lines', 300)}")
+    print(f"🚨 Seuil d'alerte : {config.get('alert_severity_threshold', 7)}/10")
+    print(f"⏳ Délai anti-spam alertes : {config.get('alert_cooldown', 3600)}s")
     print(f"📄 Rapport quotidien : {config['daily_report_file']}")
     print(f"🔑 Clé API IA : {'✓ Configurée' if config['ai_api_key'] else '✗ Manquante'}")
     print(f"🔑 Mot de passe SMTP : {'✓ Configuré' if config['smtp_password'] else '✗ Manquant'}")
-    print("="*50 + "\n")
+    print("=" * 50 + "\n")
 
 
 if __name__ == "__main__":
     """Test du chargement de configuration"""
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+
     try:
         config = load_configuration()
         is_valid, errors = validate_configuration(config)

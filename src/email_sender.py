@@ -1,11 +1,21 @@
 """
 Module de gestion de l'envoi d'emails
 """
+import logging
 import os
 import smtplib
+import threading
 import datetime
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
+from email.utils import formatdate
+
+logger = logging.getLogger("log_analyzer")
+
+# Verrou partagé protégeant le fichier de rapport quotidien : les threads
+# d'analyse y écrivent en append pendant que l'envoi du rapport le lit puis
+# le réinitialise
+REPORT_LOCK = threading.Lock()
 
 
 class EmailSenderError(Exception):
@@ -41,7 +51,7 @@ def send_email(subject, body, config, html=False):
         msg['From'] = config['email_sender']
         msg['To'] = config['email_receiver']
         msg['Subject'] = subject
-        msg['Date'] = datetime.datetime.now().strftime("%a, %d %b %Y %H:%M:%S %z")
+        msg['Date'] = formatdate(localtime=True)
 
         # Connexion et envoi
         with smtplib.SMTP(config['smtp_server'], config['smtp_port'], timeout=30) as server:
@@ -53,22 +63,22 @@ def send_email(subject, body, config, html=False):
                 msg.as_string()
             )
 
-        print(f"✅ Email envoyé avec succès : {subject}")
+        logger.info(f"✅ Email envoyé avec succès : {subject}")
         return True
 
     except smtplib.SMTPAuthenticationError:
         error_msg = "Erreur d'authentification SMTP - Vérifiez vos identifiants"
-        print(f"❌ {error_msg}")
+        logger.error(f"❌ {error_msg}")
         raise EmailSenderError(error_msg)
 
     except smtplib.SMTPException as e:
         error_msg = f"Erreur SMTP : {e}"
-        print(f"❌ {error_msg}")
+        logger.error(f"❌ {error_msg}")
         raise EmailSenderError(error_msg)
 
     except Exception as e:
         error_msg = f"Erreur lors de l'envoi de l'email : {e}"
-        print(f"❌ {error_msg}")
+        logger.error(f"❌ {error_msg}")
         raise EmailSenderError(error_msg)
 
 
@@ -101,19 +111,19 @@ def send_alert_email(log_file, analysis, severity_score, config):
 
     body = f"""
 Alerte de sécurité - Log Analyzer
-{"="*60}
+{"=" * 60}
 
 Fichier concerné : {log_file}
 Score de gravité : {severity_score}/10
 Date et heure : {datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
 
-{"="*60}
+{"=" * 60}
 ANALYSE DE L'ANOMALIE
-{"="*60}
+{"=" * 60}
 
 {analysis}
 
-{"="*60}
+{"=" * 60}
 
 Cet email a été généré automatiquement par Log Analyzer.
 Pour plus d'informations, consultez le rapport quotidien.
@@ -122,13 +132,15 @@ Pour plus d'informations, consultez le rapport quotidien.
     try:
         return send_email(subject, body, config)
     except EmailSenderError as e:
-        print(f"⚠️  Impossible d'envoyer l'alerte : {e}")
+        logger.warning(f"⚠️  Impossible d'envoyer l'alerte : {e}")
         return False
 
 
 def send_daily_report(config):
     """
-    Envoie le rapport quotidien des analyses de logs
+    Envoie le rapport quotidien des analyses de logs.
+    La lecture, l'archivage et la réinitialisation du rapport sont protégés
+    par REPORT_LOCK pour ne pas perdre les analyses écrites en parallèle.
 
     Args:
         config (dict): Configuration
@@ -139,37 +151,63 @@ def send_daily_report(config):
     daily_report_file = config['daily_report_file']
 
     try:
-        if not os.path.exists(daily_report_file):
-            print("ℹ️  Aucun fichier de rapport quotidien trouvé")
-            return True
+        with REPORT_LOCK:
+            if not os.path.exists(daily_report_file):
+                logger.info("ℹ️  Aucun fichier de rapport quotidien trouvé")
+                return True
 
-        with open(daily_report_file, "r", encoding='utf-8') as file:
-            report_content = file.read()
+            with open(daily_report_file, "r", encoding='utf-8') as file:
+                report_content = file.read()
 
-        # Vérifier si le rapport contient du contenu utile
-        if not report_content.strip() or report_content.strip() == "📊 Rapport quotidien des logs":
-            print("ℹ️  Aucune activité à rapporter aujourd'hui")
-            _reset_daily_report(daily_report_file)
-            return True
+            # Vérifier si le rapport contient du contenu utile
+            if not report_content.strip() or report_content.strip() == "📊 Rapport quotidien des logs":
+                logger.info("ℹ️  Aucune activité à rapporter aujourd'hui")
+                _reset_daily_report(daily_report_file)
+                return True
 
-        # Envoyer le rapport
+        # Envoi hors verrou : ne pas bloquer les threads d'analyse pendant
+        # la connexion SMTP
         subject = f"📊 Rapport quotidien des logs - {datetime.date.today()}"
         success = send_email(subject, report_content, config)
 
         if success:
-            print(f"📧 Rapport quotidien envoyé pour le {datetime.date.today()}")
+            logger.info(f"📧 Rapport quotidien envoyé pour le {datetime.date.today()}")
 
             # Archiver l'ancien rapport
             _archive_report(daily_report_file, report_content)
 
-            # Réinitialiser le fichier
-            _reset_daily_report(daily_report_file)
+            with REPORT_LOCK:
+                # Ne réinitialiser que le contenu déjà envoyé : conserver ce
+                # qui a été écrit pendant l'envoi
+                _trim_sent_content(daily_report_file, report_content)
 
         return success
 
     except Exception as e:
-        print(f"❌ Erreur lors de l'envoi du rapport quotidien : {e}")
+        logger.error(f"❌ Erreur lors de l'envoi du rapport quotidien : {e}")
         return False
+
+
+def _trim_sent_content(report_file, sent_content):
+    """
+    Retire du rapport le contenu déjà envoyé, en conservant les analyses
+    ajoutées entre la lecture et la fin de l'envoi.
+    """
+    try:
+        with open(report_file, "r", encoding='utf-8') as file:
+            current_content = file.read()
+
+        if current_content.startswith(sent_content):
+            remainder = current_content[len(sent_content):]
+        else:
+            remainder = ""
+
+        with open(report_file, "w", encoding='utf-8') as file:
+            file.write("📊 Rapport quotidien des logs\n")
+            if remainder.strip():
+                file.write(remainder)
+    except Exception as e:
+        logger.warning(f"⚠️  Impossible de réinitialiser le rapport : {e}")
 
 
 def _archive_report(report_file, content):
@@ -186,9 +224,9 @@ def _archive_report(report_file, content):
         with open(archive_name, "w", encoding='utf-8') as archive:
             archive.write(content)
 
-        print(f"📦 Rapport archivé : {archive_name}")
+        logger.info(f"📦 Rapport archivé : {archive_name}")
     except Exception as e:
-        print(f"⚠️  Impossible d'archiver le rapport : {e}")
+        logger.warning(f"⚠️  Impossible d'archiver le rapport : {e}")
 
 
 def _reset_daily_report(report_file):
@@ -197,7 +235,7 @@ def _reset_daily_report(report_file):
         with open(report_file, "w", encoding='utf-8') as file:
             file.write("📊 Rapport quotidien des logs\n")
     except Exception as e:
-        print(f"⚠️  Impossible de réinitialiser le rapport : {e}")
+        logger.warning(f"⚠️  Impossible de réinitialiser le rapport : {e}")
 
 
 def test_email_configuration(config):
@@ -232,6 +270,8 @@ Si vous recevez cet email, votre configuration est correcte ! ✅
 if __name__ == "__main__":
     """Test du module d'envoi d'emails"""
     from config_loader import load_configuration
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 
     try:
         config = load_configuration()
