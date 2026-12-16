@@ -9,6 +9,6 @@ avec intelligence artificielle (Mistral AI).
 :license: MIT
 """
 
-__version__ = "1.0.0"
+__version__ = "0.1.0"
 __author__ = "renaudG"
 __email__ = "34276398+renaudgweb@users.noreply.github.com"
