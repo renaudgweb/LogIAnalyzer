@@ -62,20 +62,22 @@ if [ -f "/etc/systemd/system/$SERVICE_NAME.service" ]; then
     echo -e "${GREEN}✓${NC} Fichier service supprimé"
 fi
 
-# 3. Sauvegarder les configurations et logs (optionnel)
+# 3. Sauvegarder les configurations et logs (hors /tmp, vidé au redémarrage ;
+#    accès root uniquement car la sauvegarde contient les secrets du .env)
 echo -e "\n${YELLOW}💾 Sauvegarde des données...${NC}"
-BACKUP_DIR="/tmp/log_analyzer_backup_$(date +%Y%m%d_%H%M%S)"
+BACKUP_DIR="/var/backups/log_analyzer_$(date +%Y%m%d_%H%M%S)"
 mkdir -p "$BACKUP_DIR"
+chmod 700 "$BACKUP_DIR"
 
 if [ -d "$CONFIG_DIR" ]; then
-    cp -r "$CONFIG_DIR" "$BACKUP_DIR/" 2>/dev/null || true
+    cp -a "$CONFIG_DIR" "$BACKUP_DIR/config" 2>/dev/null || true
 fi
 
 if [ -d "$LOG_DIR" ]; then
-    cp -r "$LOG_DIR" "$BACKUP_DIR/" 2>/dev/null || true
+    cp -a "$LOG_DIR" "$BACKUP_DIR/logs" 2>/dev/null || true
 fi
 
-if [ "$(ls -A $BACKUP_DIR 2>/dev/null)" ]; then
+if [ -n "$(ls -A "$BACKUP_DIR" 2>/dev/null)" ]; then
     echo -e "${GREEN}✓${NC} Sauvegarde créée dans : $BACKUP_DIR"
 else
     rm -rf "$BACKUP_DIR"
@@ -111,8 +113,8 @@ if [ -d "$BACKUP_DIR" ]; then
     echo -e "\n${YELLOW}💾 Une sauvegarde a été créée :${NC}"
     echo "   $BACKUP_DIR"
     echo -e "\n${YELLOW}Pour restaurer vos données plus tard :${NC}"
-    echo "   sudo cp -r $BACKUP_DIR/log_analyzer /etc/"
-    echo "   sudo cp -r $BACKUP_DIR/log_analyzer /var/log/"
+    echo "   sudo cp -a $BACKUP_DIR/config $CONFIG_DIR"
+    echo "   sudo cp -a $BACKUP_DIR/logs $LOG_DIR"
 fi
 
 echo ""

@@ -11,9 +11,9 @@ Le Log Analyzer supporte tous les modèles Mistral AI. Voici un guide pour chois
 | **mistral-large-latest** | ⭐⭐⭐⭐⭐ | 💰💰💰 | 🐢🐢 | Production (meilleure qualité) |
 | **mistral-medium-latest** | ⭐⭐⭐⭐ | 💰💰 | 🐢 | Production équilibrée |
 | **mistral-small-latest** | ⭐⭐⭐ | 💰 | 🚀 | Tests, faible volume |
-| **open-mixtral-8x22b** | ⭐⭐⭐⭐ | 💰💰 | 🐢 | Open source performant |
-| **open-mixtral-8x7b** | ⭐⭐⭐ | 💰 | 🚀 | Open source économique |
-| **open-mistral-7b** | ⭐⭐ | Gratuit | 🚀🚀 | Développement/tests |
+
+> ℹ️ `open-mistral-7b`, `open-mixtral-8x7b` et `open-mixtral-8x22b` ont été retirés
+> par Mistral le 30/03/2025 et ne fonctionnent plus. Liste à jour : https://docs.mistral.ai/models
 
 ## 🎯 Recommandations par cas d'usage
 
@@ -46,11 +46,11 @@ ai_max_tokens = 2048
 
 ### Développement/Tests
 ```ini
-ai_model = open-mistral-7b
+ai_model = mistral-small-latest
 ai_temperature = 0.5
 ai_max_tokens = 2048
 ```
-**Avantages :** Gratuit, idéal pour tester
+**Avantages :** Économique, idéal pour tester
 **Inconvénients :** Qualité d'analyse réduite
 
 ## 💡 Conseils d'optimisation
@@ -93,7 +93,7 @@ ai_max_tokens = 2048
 
 1. **Modèle rapide**
    ```ini
-   ai_model = open-mixtral-8x7b
+   ai_model = mistral-small-latest
    ```
 
 2. **Tokens limités**
@@ -108,16 +108,13 @@ ai_max_tokens = 2048
 
 ## 📈 Estimation des coûts
 
-Basé sur les tarifs Mistral AI (peut varier) :
+Tarifs indicatifs, susceptibles d'avoir changé : vérifiez sur https://mistral.ai/pricing avant de vous y fier.
 
 | Modèle | Prix / 1M tokens input | Prix / 1M tokens output |
 |--------|------------------------|-------------------------|
 | mistral-large-latest | $2.00 | $6.00 |
 | mistral-medium-latest | $0.80 | $2.40 |
 | mistral-small-latest | $0.20 | $0.60 |
-| open-mixtral-8x22b | $0.80 | $2.40 |
-| open-mixtral-8x7b | $0.20 | $0.60 |
-| open-mistral-7b | $0.10 | $0.10 |
 
 ### Exemple de calcul
 
@@ -159,18 +156,10 @@ Pour un serveur avec 1000 lignes de logs par heure :
 
 ### A/B Testing de modèles
 
-Pour comparer deux modèles, vous pouvez :
-
-1. Créer deux configurations différentes
-2. Analyser les mêmes logs avec les deux
-3. Comparer la qualité des analyses
+Le script `scripts/compare-models.sh` analyse un même jeu de logs de test avec
+chaque modèle (sans modifier la configuration) et enregistre temps et analyses.
 
 ## ⚠️ Limitations par modèle
-
-### open-mistral-7b
-- Contexte limité (8k tokens max)
-- Analyses moins détaillées
-- Peut manquer des anomalies subtiles
 
 ### mistral-small-latest
 - Bon pour les cas simples
@@ -190,13 +179,14 @@ Pour comparer deux modèles, vous pouvez :
 ## 🆘 Dépannage
 
 ### Erreur "Model not found"
-Vérifiez que le nom du modèle est correct :
+Vérifiez que le nom du modèle figure dans https://docs.mistral.ai/models
+(les modèles retirés renvoient cette erreur), puis testez-le :
 ```bash
-python3 -c "from config_loader import load_configuration, validate_configuration; config = load_configuration(); print(validate_configuration(config))"
+sudo ./scripts/compare-models.sh
 ```
 
 ### Performances lentes
-Essayez un modèle plus rapide comme `mistral-small-latest` ou `open-mixtral-8x7b`.
+Essayez un modèle plus rapide comme `mistral-small-latest`.
 
 ### Coûts élevés
 Réduisez `ai_max_tokens` ou utilisez un modèle moins cher.

@@ -15,6 +15,23 @@ class ConfigurationError(Exception):
     pass
 
 
+def _first_existing(paths):
+    """
+    Renvoie le premier chemin existant de la liste (None si aucun).
+    Un fichier présent mais illisible est une erreur explicite : sinon
+    ConfigParser l'ignorerait en silence ("No section: 'Settings'").
+    """
+    for path in paths:
+        if os.path.exists(path):
+            if not os.access(path, os.R_OK):
+                raise ConfigurationError(
+                    f"{path} existe mais n'est pas lisible (permissions) : "
+                    f"lancez la commande avec sudo ou en tant que l'utilisateur du service"
+                )
+            return path
+    return None
+
+
 def load_configuration():
     """
     Charge la configuration depuis config.ini et .env
@@ -32,15 +49,11 @@ def load_configuration():
         './.env'
     ]
 
-    env_loaded = False
-    for env_path in env_paths:
-        if os.path.exists(env_path):
-            load_dotenv(env_path)
-            env_loaded = True
-            logger.info(f"🔑 Variables d'environnement chargées depuis : {env_path}")
-            break
-
-    if not env_loaded:
+    env_path = _first_existing(env_paths)
+    if env_path:
+        load_dotenv(env_path)
+        logger.info(f"🔑 Variables d'environnement chargées depuis : {env_path}")
+    else:
         logger.warning("⚠️  Aucun fichier .env trouvé, utilisation des variables système")
 
     # Charger config.ini
@@ -51,25 +64,20 @@ def load_configuration():
         './config.ini'
     ]
 
-    config_loaded = False
-    loaded_path = None
-    for config_path in config_paths:
-        if os.path.exists(config_path):
-            config.read(config_path)
-            config_loaded = True
-            loaded_path = config_path
-            logger.info(f"📄 Configuration chargée depuis : {config_path}")
-            break
-
-    if not config_loaded:
+    loaded_path = _first_existing(config_paths)
+    if not loaded_path:
         raise ConfigurationError(
             f"Aucun fichier config.ini trouvé dans : {config_paths}"
         )
+    config.read(loaded_path, encoding='utf-8')
+    logger.info(f"📄 Configuration chargée depuis : {loaded_path}")
 
     # Valider et construire la configuration
     try:
+        # Entrées vides (virgule finale) ignorées, doublons supprimés
+        log_files = [f.strip() for f in config.get('Settings', 'log_files').split(',') if f.strip()]
         configuration = {
-            'log_files': [f.strip() for f in config.get('Settings', 'log_files').split(',')],
+            'log_files': list(dict.fromkeys(log_files)),
             'email_sender': config.get('Settings', 'email_sender'),
             'email_receiver': config.get('Settings', 'email_receiver'),
             'smtp_server': config.get('Settings', 'smtp_server'),
@@ -81,6 +89,7 @@ def load_configuration():
             'ai_max_log_lines': config.getint('Settings', 'ai_max_log_lines', fallback=300),
             'alert_severity_threshold': config.getint('Settings', 'alert_severity_threshold', fallback=7),
             'alert_cooldown': config.getint('Settings', 'alert_cooldown', fallback=3600),
+            'archive_retention_days': config.getint('Settings', 'archive_retention_days', fallback=90),
             'daily_report_file': config.get('Settings', 'daily_report_file'),
             'ai_api_key': os.getenv('AI_API_KEY'),
             'smtp_password': os.getenv('SMTP_PASSWORD'),
@@ -145,6 +154,9 @@ def validate_configuration(config):
     if config.get('log_check_interval') is not None and config['log_check_interval'] < 1:
         errors.append("log_check_interval doit être >= 1")
 
+    if config.get('ai_max_tokens') is not None and config['ai_max_tokens'] < 1:
+        errors.append("ai_max_tokens doit être >= 1")
+
     if config.get('ai_max_log_lines') is not None and config['ai_max_log_lines'] < 1:
         errors.append("ai_max_log_lines doit être >= 1")
 
@@ -153,6 +165,9 @@ def validate_configuration(config):
 
     if config.get('alert_cooldown') is not None and config['alert_cooldown'] < 0:
         errors.append("alert_cooldown doit être >= 0")
+
+    if config.get('archive_retention_days') is not None and config['archive_retention_days'] < 0:
+        errors.append("archive_retention_days doit être >= 0")
 
     return len(errors) == 0, errors
 
@@ -177,6 +192,8 @@ def print_configuration_summary(config):
     print(f"🚨 Seuil d'alerte : {config.get('alert_severity_threshold', 7)}/10")
     print(f"⏳ Délai anti-spam alertes : {config.get('alert_cooldown', 3600)}s")
     print(f"📄 Rapport quotidien : {config['daily_report_file']}")
+    retention = config.get('archive_retention_days', 90)
+    print(f"🗄️  Conservation des archives : {f'{retention} jours' if retention else 'illimitée'}")
     print(f"🔑 Clé API IA : {'✓ Configurée' if config['ai_api_key'] else '✗ Manquante'}")
     print(f"🔑 Mot de passe SMTP : {'✓ Configuré' if config['smtp_password'] else '✗ Manquant'}")
     print("=" * 50 + "\n")

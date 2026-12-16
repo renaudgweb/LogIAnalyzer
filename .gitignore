@@ -62,9 +62,10 @@ config/config.ini
 logs/
 /var/log/log_analyzer/
 
-# Rapports quotidiens
+# Rapports quotidiens et positions de lecture
 daily_report*.txt
 rapport_*.txt
+positions.json*
 
 # Archives
 archives/

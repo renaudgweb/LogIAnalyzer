@@ -1,8 +1,10 @@
 #!/bin/bash
 # Script de comparaison des modèles Mistral AI
-# Permet de tester différents modèles sur les mêmes logs
+# Analyse les mêmes logs de test avec chaque modèle. La configuration n'est
+# jamais modifiée : le modèle est remplacé en mémoire, le temps du test.
+# Usage : sudo ./scripts/compare-models.sh   (sudo si la config est dans /etc)
 
-set -e
+set -eo pipefail  # pipefail : le statut du test Python survit au "tee"
 
 # Couleurs
 RED='\033[0;31m'
@@ -15,33 +17,42 @@ echo -e "${BLUE}🤖 COMPARATEUR DE MODÈLES MISTRAL AI${NC}"
 echo "========================================"
 echo ""
 
-# Configuration
-CONFIG_FILE="/etc/log_analyzer/config.ini"
-TEST_LOG_FILE="/tmp/test_logs.txt"
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-# Vérifier si le fichier de config existe
-if [ ! -f "$CONFIG_FILE" ]; then
-    CONFIG_FILE="./config/config.ini"
-fi
+# Python : $PYTHON si fourni, sinon le venv de l'installation, sinon python3
+PYTHON=${PYTHON:-/opt/log_analyzer/venv/bin/python}
+[ -x "$PYTHON" ] || PYTHON=python3
 
-if [ ! -f "$CONFIG_FILE" ]; then
-    echo -e "${RED}❌ Fichier de configuration non trouvé${NC}"
-    exit 1
-fi
-
-# Modèles à tester
+# Modèles à tester (les modèles open-mistral-7b / open-mixtral-* ont été
+# retirés par Mistral le 30/03/2025)
 MODELS=(
     "mistral-large-latest"
     "mistral-medium-latest"
     "mistral-small-latest"
-    "open-mixtral-8x22b"
-    "open-mixtral-8x7b"
-    "open-mistral-7b"
 )
 
-# Créer un fichier de logs de test
-echo -e "${YELLOW}📝 Création des logs de test...${NC}"
-cat > "$TEST_LOG_FILE" << 'EOF'
+read -p "Tester les ${#MODELS[@]} modèles (${MODELS[*]}) ? (o/N) : " -n 1 -r
+echo
+if [[ ! $REPLY =~ ^[Oo]$ ]]; then
+    echo "Test annulé."
+    exit 0
+fi
+
+RESULTS_FILE="/tmp/model_comparison_$(date +%Y%m%d_%H%M%S).txt"
+
+echo ""
+echo -e "${BLUE}🧪 DÉBUT DES TESTS${NC}"
+echo "========================================"
+
+if "$PYTHON" - "$REPO_DIR/src" "${MODELS[@]}" << 'PYEOF' | tee "$RESULTS_FILE"; then
+import sys
+import time
+
+sys.path.insert(0, sys.argv[1])
+from config_loader import load_configuration  # noqa: E402
+from log_monitor import analyze_logs_with_ai  # noqa: E402
+
+TEST_LOGS = """\
 Nov 09 10:15:32 server sshd[12345]: Failed password for invalid user admin from 192.168.1.100 port 52342 ssh2
 Nov 09 10:15:33 server sshd[12345]: Failed password for invalid user admin from 192.168.1.100 port 52342 ssh2
 Nov 09 10:15:34 server sshd[12345]: Failed password for invalid user admin from 192.168.1.100 port 52342 ssh2
@@ -49,106 +60,33 @@ Nov 09 10:15:35 server kernel: [12345.678901] Out of memory: Kill process 1234 (
 Nov 09 10:16:00 server apache2[5678]: [error] [client 192.168.1.200] File does not exist: /var/www/html/wp-admin
 Nov 09 10:16:01 server apache2[5678]: [error] [client 192.168.1.200] File does not exist: /var/www/html/.env
 Nov 09 10:17:00 server systemd[1]: nginx.service: Main process exited, code=exited, status=1/FAILURE
-EOF
+""".splitlines(keepends=True)
 
-echo -e "${GREEN}✓${NC} Logs de test créés : $TEST_LOG_FILE"
-echo ""
+config = load_configuration()
+print(f"Comparaison des modèles Mistral AI - {time.strftime('%Y-%m-%d %H:%M:%S')}")
+print(f"Modèle configuré : {config.get('ai_model')}\n")
 
-# Sauvegarder le modèle actuel
-ORIGINAL_MODEL=$(grep "^ai_model" "$CONFIG_FILE" | cut -d'=' -f2 | xargs)
-echo -e "${YELLOW}📌 Modèle actuel : $ORIGINAL_MODEL${NC}"
-echo ""
+failures = 0
+for model in sys.argv[2:]:
+    config['ai_model'] = model
+    print(f"{'=' * 60}\nModèle : {model}")
+    start = time.monotonic()
+    try:
+        analysis = analyze_logs_with_ai(TEST_LOGS, config)
+        print(f"Temps : {time.monotonic() - start:.2f}s\nAnalyse :\n{analysis}\n", flush=True)
+    except Exception as e:
+        failures += 1
+        print(f"ERREUR : {e}\n", flush=True)
 
-# Demander confirmation
-read -p "Voulez-vous tester tous les modèles ? (o/N) : " -n 1 -r
-echo
-if [[ ! $REPLY =~ ^[Oo]$ ]]; then
-    echo "Test annulé."
-    exit 0
+sys.exit(1 if failures else 0)
+PYEOF
+    echo -e "\n${GREEN}✅ TESTS TERMINÉS${NC}"
+else
+    echo -e "\n${RED}✗ Au moins un modèle a échoué (voir ci-dessus)${NC}"
 fi
 
-echo ""
-echo -e "${BLUE}🧪 DÉBUT DES TESTS${NC}"
-echo "========================================"
-
-# Créer un fichier de résultats
-RESULTS_FILE="/tmp/model_comparison_$(date +%Y%m%d_%H%M%S).txt"
-echo "Comparaison des modèles Mistral AI - $(date)" > "$RESULTS_FILE"
-echo "======================================" >> "$RESULTS_FILE"
-echo "" >> "$RESULTS_FILE"
-
-# Fonction pour tester un modèle
-test_model() {
-    local model=$1
-    echo -e "\n${YELLOW}🔍 Test du modèle : $model${NC}"
-    echo "----------------------------------------"
-
-    # Modifier le config.ini temporairement
-    sudo sed -i.bak "s/^ai_model.*/ai_model = $model/" "$CONFIG_FILE"
-
-    # Créer un script Python temporaire pour tester
-    cat > /tmp/test_ai_model.py << PYEOF
-import sys
-sys.path.insert(0, './src')
-sys.path.insert(0, '/opt/log_analyzer/src')
-
-from config_loader import load_configuration
-from log_monitor import analyze_logs_with_ai
-import time
-
-try:
-    config = load_configuration()
-
-    with open('$TEST_LOG_FILE', 'r') as f:
-        logs = f.readlines()
-
-    start_time = time.time()
-    analysis = analyze_logs_with_ai(logs, config)
-    end_time = time.time()
-
-    print(f"Modèle: $model")
-    print(f"Temps: {end_time - start_time:.2f}s")
-    print(f"Analyse:")
-    print(analysis)
-    print("\n" + "="*60 + "\n")
-
-except Exception as e:
-    print(f"ERREUR: {e}")
-    sys.exit(1)
-PYEOF
-
-    # Exécuter le test
-    if python3 /tmp/test_ai_model.py 2>&1 | tee -a "$RESULTS_FILE"; then
-        echo -e "${GREEN}✓ Test réussi${NC}"
-    else
-        echo -e "${RED}✗ Test échoué${NC}"
-    fi
-
-    echo "----------------------------------------"
-    sleep 2
-}
-
-# Tester chaque modèle
-for model in "${MODELS[@]}"; do
-    test_model "$model"
-done
-
-# Restaurer le modèle original
-echo -e "\n${YELLOW}🔄 Restauration du modèle original...${NC}"
-sudo sed -i "s/^ai_model.*/ai_model = $ORIGINAL_MODEL/" "$CONFIG_FILE"
-echo -e "${GREEN}✓${NC} Modèle restauré : $ORIGINAL_MODEL"
-
-# Nettoyer
-rm -f /tmp/test_ai_model.py
-rm -f "$CONFIG_FILE.bak"
-
-echo ""
-echo -e "${GREEN}✅ TESTS TERMINÉS${NC}"
 echo "========================================"
 echo -e "${BLUE}📊 Résultats sauvegardés dans : $RESULTS_FILE${NC}"
-echo ""
-echo -e "${YELLOW}📝 Pour voir les résultats :${NC}"
-echo "   cat $RESULTS_FILE"
 echo ""
 echo -e "${YELLOW}💡 Recommandations :${NC}"
 echo "   - Comparez les temps de réponse"

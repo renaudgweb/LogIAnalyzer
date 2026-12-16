@@ -2,26 +2,23 @@
 # DÉPENDANCES LOG ANALYZER
 # ============================================
 
+# Python 3.10+ requis (exigence de mistralai)
+
 # Client API Mistral AI pour l'analyse des logs
-# (compatible 1.x et 2.x, l'import est géré dans log_monitor.py)
-mistralai>=1.0.0
+# (testé en 3.12 ; l'import 1.x / 2.x+ est géré dans log_monitor.py)
+mistralai>=1.0.0,<4
 
 # Chargement des variables d'environnement depuis .env
-python-dotenv>=1.0.0
+python-dotenv>=1.0.0,<2
 
 # Programmation de tâches (rapport quotidien)
-schedule>=1.2.0
+schedule>=1.2.0,<2
 
 # ============================================
 # INSTALLATION
 # ============================================
-# Pour installer toutes les dépendances :
-#   pip3 install -r requirements.txt
-#
-# Avec des permissions système :
-#   sudo pip3 install -r requirements.txt
-#
-# Dans un environnement virtuel :
+# En production, scripts/setup-log-analyzer.sh crée le venv et installe tout.
+# En développement (pip système refusé par PEP 668 sur les distributions récentes) :
 #   python3 -m venv venv
 #   source venv/bin/activate
 #   pip install -r requirements.txt

@@ -1,6 +1,6 @@
 [Unit]
 Description=Log Analyzer with AI - Security Monitoring and Analysis
-Documentation=https://github.com/your-username/log-analyzer
+Documentation=https://github.com/renaudgweb/LogIAnalyzer
 After=network-online.target
 Wants=network-online.target
 
@@ -13,8 +13,11 @@ WorkingDirectory=/opt/log_analyzer
 # Charger les variables d'environnement depuis le fichier .env
 EnvironmentFile=/etc/log_analyzer/.env
 
-# Commande d'exécution
-ExecStart=/usr/bin/python3 /opt/log_analyzer/src/log_monitor.py
+# Sortie non bufferisée : messages visibles immédiatement dans journald
+Environment=PYTHONUNBUFFERED=1
+
+# Commande d'exécution (environnement virtuel créé par setup-log-analyzer.sh)
+ExecStart=/opt/log_analyzer/venv/bin/python /opt/log_analyzer/src/log_monitor.py
 
 # Stratégie de redémarrage
 Restart=always

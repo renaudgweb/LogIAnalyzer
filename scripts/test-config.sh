@@ -1,7 +1,9 @@
 #!/bin/bash
 # Script de test de la configuration Log Analyzer
+# Pas de "set -e" : chaque vérification doit s'exécuter même si une autre échoue
 
-set -e
+# Chemins relatifs (./src, ./config) résolus depuis la racine du repository
+cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 
 # Couleurs
 RED='\033[0;31m'
@@ -18,6 +20,10 @@ echo ""
 TESTS_PASSED=0
 TESTS_FAILED=0
 
+# Python : $PYTHON si fourni, sinon le venv de l'installation, sinon python3
+PYTHON=${PYTHON:-/opt/log_analyzer/venv/bin/python}
+[ -x "$PYTHON" ] || PYTHON=python3
+
 # Fonction de test
 test_item() {
     local test_name="$1"
@@ -27,22 +33,22 @@ test_item() {
 
     if eval "$test_command" &>/dev/null; then
         echo -e "${GREEN}✓ PASS${NC}"
-        ((TESTS_PASSED++))
+        TESTS_PASSED=$((TESTS_PASSED + 1))
         return 0
     else
         echo -e "${RED}✗ FAIL${NC}"
-        ((TESTS_FAILED++))
+        TESTS_FAILED=$((TESTS_FAILED + 1))
         return 1
     fi
 }
 
 # 1. Tests de Python et dépendances
 echo -e "${YELLOW}📦 Vérification de Python et des dépendances...${NC}"
-test_item "Python 3" "command -v python3"
-test_item "pip3" "command -v pip3"
-test_item "Module mistralai" "python3 -c 'import mistralai'"
-test_item "Module python-dotenv" "python3 -c 'import dotenv'"
-test_item "Module schedule" "python3 -c 'import schedule'"
+echo "  Interpréteur : $PYTHON"
+test_item "Python 3.10+" "$PYTHON -c 'import sys; sys.exit(sys.version_info < (3, 10))'"
+test_item "Module mistralai" "$PYTHON -c 'import mistralai'"
+test_item "Module python-dotenv" "$PYTHON -c 'import dotenv'"
+test_item "Module schedule" "$PYTHON -c 'import schedule'"
 echo ""
 
 # 2. Tests des fichiers de configuration
@@ -57,6 +63,7 @@ if [ -d "/opt/log_analyzer" ]; then
     test_item "/opt/log_analyzer" "[ -d /opt/log_analyzer ]"
     test_item "src/ directory" "[ -d /opt/log_analyzer/src ]"
     test_item "log_monitor.py" "[ -f /opt/log_analyzer/src/log_monitor.py ]"
+    test_item "venv" "[ -x /opt/log_analyzer/venv/bin/python ]"
 else
     echo -e "  ${YELLOW}ℹ️  Installation en mode développement (répertoires production non trouvés)${NC}"
 fi
@@ -79,14 +86,14 @@ if [ -f "/etc/systemd/system/log-analyzer.service" ]; then
 
     if systemctl is-active --quiet log-analyzer 2>/dev/null; then
         echo -e "  ${GREEN}✓ Service actif${NC}"
-        ((TESTS_PASSED++))
+        TESTS_PASSED=$((TESTS_PASSED + 1))
     else
         echo -e "  ${YELLOW}⚠ Service inactif${NC}"
     fi
 
     if systemctl is-enabled --quiet log-analyzer 2>/dev/null; then
         echo -e "  ${GREEN}✓ Service activé au démarrage${NC}"
-        ((TESTS_PASSED++))
+        TESTS_PASSED=$((TESTS_PASSED + 1))
     else
         echo -e "  ${YELLOW}⚠ Service non activé au démarrage${NC}"
     fi
@@ -101,10 +108,10 @@ if [ -f "/etc/log_analyzer/.env" ]; then
     ENV_PERMS=$(stat -c "%a" /etc/log_analyzer/.env 2>/dev/null || echo "unknown")
     if [ "$ENV_PERMS" = "400" ] || [ "$ENV_PERMS" = "600" ]; then
         echo -e "  ${GREEN}✓ Permissions .env correctes ($ENV_PERMS)${NC}"
-        ((TESTS_PASSED++))
+        TESTS_PASSED=$((TESTS_PASSED + 1))
     else
         echo -e "  ${RED}✗ Permissions .env incorrectes ($ENV_PERMS, devrait être 400 ou 600)${NC}"
-        ((TESTS_FAILED++))
+        TESTS_FAILED=$((TESTS_FAILED + 1))
     fi
 fi
 
@@ -113,10 +120,10 @@ for log_file in /var/log/auth.log /var/log/syslog; do
     if [ -f "$log_file" ]; then
         if [ -r "$log_file" ]; then
             echo -e "  ${GREEN}✓ Accès en lecture à $log_file${NC}"
-            ((TESTS_PASSED++))
+            TESTS_PASSED=$((TESTS_PASSED + 1))
         else
             echo -e "  ${RED}✗ Pas d'accès en lecture à $log_file${NC}"
-            ((TESTS_FAILED++))
+            TESTS_FAILED=$((TESTS_FAILED + 1))
         fi
     fi
 done
@@ -125,14 +132,14 @@ echo ""
 # 7. Test de configuration Python
 echo -e "${YELLOW}🐍 Test de chargement de la configuration Python...${NC}"
 if [ -f "./src/config_loader.py" ]; then
-    if python3 src/config_loader.py 2>&1 | grep -q "Configuration valide"; then
+    if $PYTHON src/config_loader.py 2>&1 | grep -q "Configuration valide"; then
         echo -e "  ${GREEN}✓ Configuration Python valide${NC}"
-        ((TESTS_PASSED++))
+        TESTS_PASSED=$((TESTS_PASSED + 1))
     else
         echo -e "  ${RED}✗ Erreur dans la configuration Python${NC}"
         echo -e "  ${YELLOW}Détails :${NC}"
-        python3 src/config_loader.py 2>&1 | head -n 10
-        ((TESTS_FAILED++))
+        $PYTHON src/config_loader.py 2>&1 | head -n 10
+        TESTS_FAILED=$((TESTS_FAILED + 1))
     fi
 else
     echo -e "  ${YELLOW}ℹ️  Fichier config_loader.py non trouvé${NC}"
@@ -146,12 +153,12 @@ echo
 if [[ $REPLY =~ ^[Oo]$ ]]; then
     if [ -f "./src/email_sender.py" ]; then
         echo -e "  ${BLUE}Envoi d'un email de test...${NC}"
-        if python3 src/email_sender.py 2>&1 | grep -q "Test réussi"; then
+        if $PYTHON src/email_sender.py 2>&1 | grep -q "Test réussi"; then
             echo -e "  ${GREEN}✓ Email envoyé avec succès${NC}"
-            ((TESTS_PASSED++))
+            TESTS_PASSED=$((TESTS_PASSED + 1))
         else
             echo -e "  ${RED}✗ Échec de l'envoi d'email${NC}"
-            ((TESTS_FAILED++))
+            TESTS_FAILED=$((TESTS_FAILED + 1))
         fi
     fi
 else

@@ -34,7 +34,7 @@ email_receiver = destinataire@gmail.com
 #   - Yahoo : smtp.mail.yahoo.com
 smtp_server = smtp.gmail.com
 
-# Port SMTP (généralement 587 pour STARTTLS, 465 pour SSL)
+# Port SMTP : 587 = STARTTLS, 465 = SSL implicite (certificat vérifié dans les deux cas)
 smtp_port = 587
 
 # ============================================
@@ -57,10 +57,8 @@ log_check_interval = 300
 #   - mistral-small-latest : Rapide et économique (recommandé pour tests)
 #   - mistral-medium-latest : Bon équilibre performance/coût
 #   - mistral-large-latest : Le plus performant (recommandé pour production)
-#   - open-mistral-7b : Open source, gratuit mais limité
-#   - open-mixtral-8x7b : Open source, bon compromis
-#   - open-mixtral-8x22b : Open source, très performant
-# Documentation : https://docs.mistral.ai/platform/endpoints/
+# (open-mistral-7b et open-mixtral-* ont été retirés par Mistral le 30/03/2025)
+# Liste à jour : https://docs.mistral.ai/models
 ai_model = mistral-medium-latest
 
 # Température de l'IA (contrôle la créativité des réponses)
@@ -106,6 +104,14 @@ alert_cooldown = 3600
 #   - Développement : ./logs/daily_report.txt
 #   - Home user : /home/username/log_analyzer/daily_report.txt
 daily_report_file = /var/log/log_analyzer/daily_report.txt
+# Dans le même répertoire :
+#   - archives/ : rapports quotidiens envoyés
+#   - positions.json : positions de lecture, pour reprendre après un redémarrage
+
+# Durée de conservation des archives du rapport quotidien, en jours
+#   - 0 : conservation illimitée
+#   - 90 : un trimestre (défaut)
+archive_retention_days = 90
 
 # ============================================
 # NOTES IMPORTANTES
@@ -113,5 +119,6 @@ daily_report_file = /var/log/log_analyzer/daily_report.txt
 # 1. Les secrets (clés API, mots de passe) doivent être dans le fichier .env
 # 2. Pour Gmail, utilisez un "Mot de passe d'application" et non votre mot de passe principal
 #    https://myaccount.google.com/apppasswords
-# 3. Le rapport quotidien est envoyé automatiquement à 04:00 chaque jour
-# 4. Les alertes critiques (score >= 7) sont envoyées immédiatement
+# 3. Le rapport quotidien (anomalies uniquement) est envoyé automatiquement à 04:00
+#    chaque jour ; un jour sans anomalie, un email court le signale
+# 4. Les alertes (score >= alert_severity_threshold) sont envoyées immédiatement
